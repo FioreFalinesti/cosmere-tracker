@@ -1,7 +1,44 @@
 import { ref, computed } from 'vue'
-import { collection, doc, addDoc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, doc, addDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore'
 
 const { items: events, init } = firestoreCollectionLoader(TIMELINE_EVENTS_COLLECTION)
+
+// Firestore caps a single batch at 500 writes.
+const MAX_BATCH_WRITES = 500
+
+// Applies a { slug → order } map as batched writes (atomic per batch, so
+// atomic outright under 500 events). Only events whose order actually
+// changes are written, and local state is replaced in one assignment so
+// orderedEvents re-sorts once rather than once per event. On failure the
+// local list is restored, so the UI never shows an order Firestore rejected.
+async function applyOrders(orderBySlug) {
+  const changed = events.value.filter(ev =>
+    orderBySlug.has(ev.slug) && (ev.order ?? null) !== orderBySlug.get(ev.slug))
+  if (!changed.length) return
+
+  const previous = events.value
+  events.value = events.value.map(ev =>
+    orderBySlug.has(ev.slug) ? { ...ev, order: orderBySlug.get(ev.slug) } : ev)
+
+  try {
+    const db = useFirestore()
+    for (let i = 0; i < changed.length; i += MAX_BATCH_WRITES) {
+      const batch = writeBatch(db)
+      for (const ev of changed.slice(i, i + MAX_BATCH_WRITES)) {
+        batch.update(doc(db, TIMELINE_EVENTS_COLLECTION, ev.slug), { order: orderBySlug.get(ev.slug) })
+      }
+      await batch.commit()
+    }
+  } catch (e) {
+    events.value = previous
+    throw e
+  }
+}
+
+// Stamps an explicit 0..n-1 `order` onto events in the given slug sequence.
+function reorderEvents(slugsInOrder) {
+  return applyOrders(new Map(slugsInOrder.map((slug, i) => [slug, i])))
+}
 
 const CURRENT_EVENT_KEY = 'cosmere-tracker:current-event'
 const currentEventSlug = ref(null)
@@ -311,7 +348,7 @@ export function useTimelineEvents() {
     if (idx === -1 || swapIdx < 0 || swapIdx >= list.length) return
     const reordered = [...list]
     ;[reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]]
-    await Promise.all(reordered.map((ev, i) => updateTimelineEvent(ev.slug, { order: i })))
+    await reorderEvents(reordered.map(ev => ev.slug))
   }
 
   // Clears the manual `order` field on every event so the list re-derives
@@ -319,11 +356,11 @@ export function useTimelineEvents() {
   // anchored/absolute events is added to a list that was previously
   // drag-reordered (drag-reordering stamps an explicit order on everything).
   async function resortByYear() {
-    await Promise.all(events.value.map(ev => updateTimelineEvent(ev.slug, { order: null })))
+    await applyOrders(new Map(events.value.map(ev => [ev.slug, null])))
   }
 
   return {
-    events, init, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, moveEvent, resortByYear, computeOrder,
+    events, init, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, moveEvent, reorderEvents, resortByYear, computeOrder,
     orderedEvents, sortedByYear, currentEvent, currentEventSlug, eventYear, resolvedYearStart, resolvedYearEnd,
     isReached, isEventTriggerReached, initCurrentEvent, setCurrentEvent, zoomToEvent,
     timelineDraftToPatch, emptyTimelineDraft,

@@ -74,8 +74,8 @@
               <div class="flex items-center gap-2">
                 <span v-if="isAdmin" class="text-indigo-600 cursor-grab shrink-0" title="Drag to reorder">⠿</span>
                 <div v-if="isAdmin" class="flex flex-col shrink-0">
-                  <button class="text-indigo-500 hover:text-blue-100 disabled:opacity-30 disabled:hover:text-indigo-500 leading-none transition-colors" :disabled="i === 0" @click="moveEvent(ev.slug, -1)">▲</button>
-                  <button class="text-indigo-500 hover:text-blue-100 disabled:opacity-30 disabled:hover:text-indigo-500 leading-none transition-colors" :disabled="i === orderedEvents.length - 1" @click="moveEvent(ev.slug, 1)">▼</button>
+                  <button class="text-indigo-500 hover:text-blue-100 disabled:opacity-30 disabled:hover:text-indigo-500 leading-none transition-colors" :disabled="i === 0" @click="onMoveEvent(ev.slug, -1)">▲</button>
+                  <button class="text-indigo-500 hover:text-blue-100 disabled:opacity-30 disabled:hover:text-indigo-500 leading-none transition-colors" :disabled="i === orderedEvents.length - 1" @click="onMoveEvent(ev.slug, 1)">▼</button>
                 </div>
                 <span class="text-xs font-mono text-indigo-400 w-24 shrink-0">{{ ev.estimated ? '~' : '' }}{{ resolvedYearStart(ev) != null ? resolvedYearStart(ev) : '—' }}{{ ev.event_type === 'range' && resolvedYearEnd(ev) != null ? '–' + resolvedYearEnd(ev) : '' }}</span>
                 <span class="flex-1 text-sm text-blue-100 truncate">{{ ev.title }}</span>
@@ -157,7 +157,7 @@ const { systems, init, cloneSystem } = useSystemSettings()
 const { planets, init: initPlanets } = usePlanetSettings()
 const { books, load: loadBooks, setBookIcon } = useCosmere()
 const { entities, init: initEntities } = useEntitySettings()
-const { orderedEvents, init: initEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, moveEvent, resortByYear, resolvedYearStart, resolvedYearEnd, timelineDraftToPatch, emptyTimelineDraft } = useTimelineEvents()
+const { orderedEvents, init: initEvents, addTimelineEvent, updateTimelineEvent, deleteTimelineEvent, moveEvent, reorderEvents, resortByYear, resolvedYearStart, resolvedYearEnd, timelineDraftToPatch, emptyTimelineDraft } = useTimelineEvents()
 const { timelineNewestFirst, initTimelineOrder, setTimelineNewestFirst } = useTimelinePrefs()
 const { isAdmin } = useAuthState()
 await Promise.all([init(), initPlanets(), loadBooks(), initEvents(), initEntities()])
@@ -196,7 +196,12 @@ async function onDropEvent(toIndex) {
   if (fromIndex === -1 || fromIndex === toIndex) return
   const [item] = list.splice(fromIndex, 1)
   list.splice(toIndex, 0, item)
-  await Promise.all(list.map((ev, i) => updateTimelineEvent(ev.slug, { order: i })))
+  await reorderEvents(list.map(ev => ev.slug))
+}
+
+function onMoveEvent(slug, direction) {
+  if (!isAdmin.value) return
+  return moveEvent(slug, direction)
 }
 
 async function confirmDeleteEvent(ev) {
