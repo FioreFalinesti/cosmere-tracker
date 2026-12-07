@@ -1,13 +1,16 @@
-import { collection, query, orderBy as fbOrderBy, doc, updateDoc, getDocs, onSnapshot } from 'firebase/firestore'
+import { collection, query, orderBy as fbOrderBy, doc, updateDoc, onSnapshot } from 'firebase/firestore'
 
 // Creates a reactive { items, initialized, init } trio backed by a Firestore
-// collection: fetches once, then keeps `items` live via onSnapshot, with
-// beforeunload cleanup. Shared by every settings/data composable so this
-// fetch-then-subscribe boilerplate isn't hand-copied per collection.
+// collection, kept live via a single onSnapshot listener (whose first
+// snapshot doubles as the initial load), with beforeunload cleanup. Shared by
+// every settings/data composable so this boilerplate isn't hand-copied per
+// collection. init() memoizes its in-flight promise so components that call
+// it concurrently on mount share one listener instead of each opening their own.
 export function firestoreCollectionLoader(collectionName, { orderByField } = {}) {
   const items = ref([])
   const initialized = ref(false)
   let unsubscribe = null
+  let initPromise = null
 
   function collectionRef(db) {
     return orderByField
@@ -15,20 +18,24 @@ export function firestoreCollectionLoader(collectionName, { orderByField } = {})
       : collection(db, collectionName)
   }
 
-  async function init() {
-    if (initialized.value) return
-    const db = useFirestore()
-
-    const snap = await getDocs(collectionRef(db))
-    items.value = snap.docs.map(d => ({ slug: d.id, ...d.data() }))
-    initialized.value = true
-
-    unsubscribe = onSnapshot(
-      collectionRef(db),
-      (snap) => { items.value = snap.docs.map(d => ({ slug: d.id, ...d.data() })) },
-      (err) => console.error(`[${collectionName} snapshot]`, err)
-    )
-    if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => unsubscribe?.())
+  function init() {
+    if (initPromise) return initPromise
+    initPromise = new Promise((resolve, reject) => {
+      unsubscribe = onSnapshot(
+        collectionRef(useFirestore()),
+        (snap) => {
+          items.value = snap.docs.map(d => ({ slug: d.id, ...d.data() }))
+          if (!initialized.value) { initialized.value = true; resolve() }
+        },
+        (err) => {
+          console.error(`[${collectionName} snapshot]`, err)
+          // A failed first load clears the memo so a later init() can retry.
+          if (!initialized.value) { initPromise = null; reject(err) }
+        }
+      )
+    })
+    if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => unsubscribe?.(), { once: true })
+    return initPromise
   }
 
   return { items, initialized, init }

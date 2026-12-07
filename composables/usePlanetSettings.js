@@ -4,32 +4,9 @@ import { darkenHex } from '~/utils/colorUtils'
 import { memberSlug, memberType } from '~/utils/systemMembers'
 import { bodyVisualSize } from '~/utils/bodyVisuals'
 
-const { items: planets, initialized, init: initPlanetsCollection } = firestoreCollectionLoader(PLANETS_COLLECTION, { orderByField: 'name' })
-
-// Orbit events predating the switch to Timeline-Event-triggered overrides
-// have no `id` — backfill one so each is distinguishable (e.g. by the
-// "Orbit Events to Trigger" checklist, which keys off this id).
-async function backfillOrbitEventIds(planet) {
-  const events = planet.orbit_events ?? []
-  if (!events.some(ev => !ev.id)) return events
-  const fixed = events.map(ev => ev.id ? ev : { ...ev, id: crypto.randomUUID() })
-  const db = useFirestore()
-  await updateDoc(doc(db, PLANETS_COLLECTION, planet.slug), { orbit_events: fixed })
-  return fixed
-}
+const { items: planets, init } = firestoreCollectionLoader(PLANETS_COLLECTION, { orderByField: 'name' })
 
 export function usePlanetSettings() {
-  async function init() {
-    const wasInitialized = initialized.value
-    await initPlanetsCollection()
-    // Only backfill right after the actual first load — repeating it on every
-    // init() call would just re-scan every planet for no reason once loaded.
-    if (!wasInitialized) {
-      await Promise.all(planets.value.map(async p => {
-        p.orbit_events = await backfillOrbitEventIds(p)
-      }))
-    }
-  }
 
   function nodeData(planet, preview) {
     const isGasGiant = planet.is_gas_giant ?? false
