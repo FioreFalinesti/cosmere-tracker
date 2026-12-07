@@ -197,10 +197,27 @@ const currentIndex = computed(() => {
 // well-defined position, so (unlike a year comparison) this correctly
 // reveals things tied to an undated event once it's reached, and doesn't
 // require every reachable event to have a real date.
+// Slug → position in orderedEvents, so isReached is an O(1) lookup rather
+// than a findIndex scan per call.
+const eventIndexBySlug = computed(() => new Map(orderedEvents.value.map((ev, i) => [ev.slug, i])))
+
 export function isReached(ev) {
-  const idx = orderedEvents.value.findIndex(e => e.slug === ev.slug)
-  return idx !== -1 && idx <= currentIndex.value
+  const idx = eventIndexBySlug.value.get(ev.slug)
+  return idx !== undefined && idx <= currentIndex.value
 }
+
+// Every trigger id linked from an event the scrubber has reached. Cached as a
+// computed so it's rebuilt only when events or the scrubber change — the map
+// animation loop calls isEventTriggerReached (via resolveOrbitDistance) for
+// every planet's orbit events on every frame, so this must stay a Set lookup.
+const reachedTriggerIds = computed(() => {
+  const ids = new Set()
+  const reached = orderedEvents.value.slice(0, currentIndex.value + 1)
+  for (const ev of reached) {
+    for (const id of ev.orbit_event_ids ?? []) ids.add(id)
+  }
+  return ids
+})
 
 // The one true "has this triggerable thing happened yet" check — used for
 // orbit/color changes and existence gating alike, regardless of which array
@@ -208,7 +225,7 @@ export function isReached(ev) {
 // lives in. Ids are UUIDs, so the two arrays can safely share the same
 // `orbit_event_ids` link field on timeline events with no collision risk.
 export function isEventTriggerReached(triggerId) {
-  return events.value.some(ev => (ev.orbit_event_ids ?? []).includes(triggerId) && isReached(ev))
+  return reachedTriggerIds.value.has(triggerId)
 }
 
 export function useTimelineEvents() {

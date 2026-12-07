@@ -13,12 +13,14 @@ import { isEventTriggerReached } from '~/composables/useTimelineEvents.js'
  * just the first one in the array to have been revealed.
  */
 function resolveField(events, field, baseline) {
-  if (!events || events.length === 0) return baseline
-  const match = [...events].reverse().find(ev =>
-    field in ev &&
-    isEventTriggerReached(ev.id)
-  )
-  return match ? match[field] : baseline
+  if (!events) return baseline
+  // Index loop rather than [...events].reverse() — this runs per planet per
+  // animation frame, so it shouldn't allocate.
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i]
+    if (field in ev && isEventTriggerReached(ev.id)) return ev[field]
+  }
+  return baseline
 }
 
 /** Resolves the effective orbit distance (px from star centre) for a planet. */
