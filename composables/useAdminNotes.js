@@ -1,22 +1,32 @@
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore'
+import { doc, setDoc, onSnapshot } from 'firebase/firestore'
 
 const NOTES_DOC_ID = 'main'
 const content = ref('')
-const initialized = ref(false)
+let initialized = false
 let unsubscribe = null
+let initPromise = null
 
 export function useAdminNotes() {
-  async function init() {
-    if (initialized.value) return
-    const db = useFirestore()
-    const docRef = doc(db, ADMIN_NOTES_COLLECTION, NOTES_DOC_ID)
-
-    const snap = await getDoc(docRef)
-    content.value = snap.data()?.content ?? ''
-    initialized.value = true
-
-    unsubscribe = onSnapshot(docRef, (s) => { content.value = s.data()?.content ?? '' }, (err) => console.error('[admin_notes snapshot]', err))
-    if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => unsubscribe?.())
+  // Same pattern as firestoreCollectionLoader: one listener, whose first
+  // snapshot is the initial load; concurrent callers share the promise.
+  function init() {
+    if (initPromise) return initPromise
+    initPromise = new Promise((resolve, reject) => {
+      const docRef = doc(useFirestore(), ADMIN_NOTES_COLLECTION, NOTES_DOC_ID)
+      unsubscribe = onSnapshot(
+        docRef,
+        (s) => {
+          content.value = s.data()?.content ?? ''
+          if (!initialized) { initialized = true; resolve() }
+        },
+        (err) => {
+          console.error('[admin_notes snapshot]', err)
+          if (!initialized) { initPromise = null; reject(err) }
+        }
+      )
+    })
+    if (typeof window !== 'undefined') window.addEventListener('beforeunload', () => unsubscribe?.(), { once: true })
+    return initPromise
   }
 
   async function saveNotes(value) {

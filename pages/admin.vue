@@ -59,7 +59,6 @@ const { adminEmails, init, addAdmin, removeAdmin } = useAdminRoster()
 const config = useRuntimeConfig()
 const rootEmail = config.public.adminEmails.split(',')[0].trim()
 const { content: notesContent, init: initNotes, saveNotes } = useAdminNotes()
-await Promise.all([init(), initNotes()])
 
 const newEmail = ref('')
 async function onAdd() {
@@ -67,10 +66,26 @@ async function onAdd() {
   newEmail.value = ''
 }
 
-const notesDraft = ref(notesContent.value)
+const notesDraft = ref('')
 const notesDirty = computed(() => notesDraft.value !== notesContent.value)
 const notesStatus = ref('idle')
 const notesError = ref('')
+
+// The roster and notes are both admin-only in firestore.rules, and a roster
+// admin's isAdmin only flips true once their admins/{email} lookup resolves —
+// so load on that transition rather than up front (a non-admin's read would
+// be denied).
+watch(isAdmin, async (admin) => {
+  if (!admin) return
+  init()
+  try {
+    await initNotes()
+    if (!notesDraft.value) notesDraft.value = notesContent.value
+  } catch (e) {
+    notesError.value = `Failed to load notes: ${e.message}`
+    notesStatus.value = 'error'
+  }
+}, { immediate: true })
 async function doSaveNotes() {
   if (!isAdmin.value || !notesDirty.value) return
   notesStatus.value = 'running'

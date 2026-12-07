@@ -21,9 +21,14 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Admin-only notes: also excluded from the catch-all read below.
+    match /admin_notes/{id} {
+      allow read, write: if isAdmin();
+    }
+
     match /{collection}/{id} {
-      allow read: if collection != 'admins';
-      allow write: if collection in ['planets', 'planetary_systems', 'entities', 'books', 'timeline_events', 'admin_notes']
+      allow read: if !(collection in ['admins', 'admin_notes']);
+      allow write: if collection in ['planets', 'planetary_systems', 'entities', 'books', 'timeline_events']
         && isAdmin();
     }
   }
