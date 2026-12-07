@@ -145,21 +145,33 @@ function computeEffectiveYearForPatch({ event_type, year_start, year_end, anchor
 // matters, not integer spacing. Undated events have no year to compare and
 // are skipped — they keep sorting at the end via their own large sequential
 // order, safely out of range of any fractional value produced here.
+//
+// Lands immediately after `prev` in the list (between it and whatever
+// directly follows it), rather than at the midpoint between the two dated
+// neighbors — so any undated events sitting between them deterministically
+// stay after the newly placed event instead of landing on an arbitrary side.
+// With no dated event at or before `year`, it lands immediately before the
+// first dated event that's later.
 function computeYearOrder(year, excludeSlug) {
   if (year == null) return null
-  let prev = null, next = null
-  for (const ev of orderedEvents.value) {
-    if (ev.slug === excludeSlug) continue
-    const evYear = eventYear(ev)
+  const list = orderedEvents.value.filter(ev => ev.slug !== excludeSlug)
+  let prevIdx = -1, nextIdx = -1
+  for (let i = 0; i < list.length; i++) {
+    const evYear = eventYear(list[i])
     if (evYear == null) continue
-    if (evYear <= year) prev = ev
-    else { next = ev; break }
+    if (evYear <= year) prevIdx = i
+    else { nextIdx = i; break }
   }
-  const prevOrder = prev ? effectiveOrder(prev) : null
-  const nextOrder = next ? effectiveOrder(next) : null
-  if (prevOrder != null && nextOrder != null) return (prevOrder + nextOrder) / 2
-  if (prevOrder != null) return prevOrder + 1
-  if (nextOrder != null) return nextOrder - 1
+  if (prevIdx !== -1) {
+    const prevOrder = effectiveOrder(list[prevIdx])
+    const after = list[prevIdx + 1]
+    return after ? (prevOrder + effectiveOrder(after)) / 2 : prevOrder + 1
+  }
+  if (nextIdx !== -1) {
+    const nextOrder = effectiveOrder(list[nextIdx])
+    const before = list[nextIdx - 1]
+    return before ? (effectiveOrder(before) + nextOrder) / 2 : nextOrder - 1
+  }
   return null
 }
 
@@ -180,6 +192,20 @@ export function timelineDraftToPatch(draft, fallbackTitle = '', excludeSlug = nu
   const duration = draft.type === 'range' && draft.endMode === 'duration' ? Number(draft.duration) : null
   const effectiveYear = computeEffectiveYearForPatch({ event_type, year_start, year_end, anchor_slug, anchor_offset, duration })
 
+  // When editing, only re-place the event if its resolved year actually
+  // changed — otherwise leave `order` out of the patch entirely so a manual
+  // placement (or a same-year story ordering) survives edits to the title,
+  // description, links, etc. Compared on the resolved year rather than the
+  // raw date fields because that's the only thing placement depends on (e.g.
+  // switching an absolute year to an anchor that resolves to the same year
+  // shouldn't move it). When it did change, computeYearOrder slots it among
+  // the other events by their resolved years, as for a new event.
+  const existing = excludeSlug ? events.value.find(e => e.slug === excludeSlug) : null
+  const keepPosition = existing && (eventYear(existing) ?? null) === (effectiveYear ?? null)
+  const placement = keepPosition
+    ? {}
+    : { order: isUndated ? computeOrder(true) : computeYearOrder(effectiveYear, excludeSlug) }
+
   return {
     title: draft.title.trim() || fallbackTitle,
     description: (draft.description ?? '').trim(),
@@ -195,7 +221,7 @@ export function timelineDraftToPatch(draft, fallbackTitle = '', excludeSlug = nu
     zoom_scope: draft.zoomScope === 'map' ? 'map' : (draft.planetSlug && draft.zoomScope === 'system' ? 'system' : null),
     orbit_event_ids: draft.orbitEventIds ?? [],
     entity_slugs: draft.entitySlugs ?? [],
-    order: isUndated ? computeOrder(true) : computeYearOrder(effectiveYear, excludeSlug),
+    ...placement,
     estimated: !!draft.estimated,
   }
 }
